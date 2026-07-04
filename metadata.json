@@ -1,0 +1,10 @@
+{
+  "name": "Remix: Remix: Remix: Remix: TecLingo V5",
+  "description": "Aprende inglés de forma inteligente y divertida. TecLingo te guía en cada paso, ¡descubre el poder de la IA en tu aprendizaje!V2",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
