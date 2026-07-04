@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { useState, useRef, useCallback } from 'react'
 
 interface TTSSpeakOptions {
   text: string
@@ -16,90 +16,94 @@ export function useGoogleTTS() {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isServerAvailable, setIsServerAvailable] = useState<boolean | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
-
-  useEffect(() => {
-    audioRef.current = new Audio()
-    audioRef.current.onended = () => setIsSpeaking(false)
-    audioRef.current.onerror = () => setIsSpeaking(false)
-    return () => {
-      if (audioRef.current) {
-        audioRef.current.pause()
-        audioRef.current.src = ''
-      }
-    }
-  }, [])
-
-  const speak = useCallback(async (options: TTSSpeakOptions) => {
-    const {
-      text,
-      languageCode = 'en-US',
-      voiceName = 'en-US-Neural2-J',
-      speakingRate = 1.0,
-      onStart,
-      onEnd,
-      onError,
-    } = options
-
-    if (isServerAvailable === false) {
-      return fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
-    }
-
-    try {
-      const res = await fetch('/api/tts/synthesize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, languageCode, voiceName, speakingRate }),
-      })
-
-      if (!res.ok) {
-        setIsServerAvailable(false)
-        return fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
-      }
-
-      const data = await res.json()
-      if (!data.audioContent) {
-        setIsServerAvailable(false)
-        return fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
-      }
-
-      setIsServerAvailable(true)
-      setIsSpeaking(true)
-      onStart?.()
-
-      const audio = audioRef.current
-      if (!audio) return
-
-      audio.src = `data:audio/mp3;base64,${data.audioContent}`
-      audio.play().catch((err) => {
-        console.warn('Audio playback failed, fallback to Web Speech:', err)
-        setIsServerAvailable(false)
-        fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
-      })
-
-      audio.onended = () => {
-        setIsSpeaking(false)
-        onEnd?.()
-      }
-      audio.onerror = () => {
-        setIsSpeaking(false)
-        onError?.(new Error('Audio playback error'))
-      }
-    } catch {
-      setIsServerAvailable(false)
-      fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
-    }
-  }, [isServerAvailable])
+  const urlRef = useRef<string | null>(null)
 
   const stop = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause()
       audioRef.current.src = ''
     }
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current)
+      urlRef.current = null
+    }
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.cancel()
     }
     setIsSpeaking(false)
+    audioRef.current = null
   }, [])
+
+  const speak = useCallback(async (options: TTSSpeakOptions) => {
+    const {
+      text,
+      speakingRate = 1.0,
+      onStart,
+      onEnd,
+      onError,
+    } = options
+
+    stop()
+
+    if (isServerAvailable === false) {
+      fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
+      return
+    }
+
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, speakingRate }),
+      })
+
+      if (!res.ok) {
+        setIsServerAvailable(false)
+        fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
+        return
+      }
+
+      setIsServerAvailable(true)
+      setIsSpeaking(true)
+      onStart?.()
+
+      const blob = await res.blob()
+      const audioUrl = URL.createObjectURL(blob)
+      urlRef.current = audioUrl
+
+      const audio = new Audio()
+      audioRef.current = audio
+      audio.src = audioUrl
+      audio.playbackRate = speakingRate
+
+      audio.onended = () => {
+        URL.revokeObjectURL(audioUrl)
+        urlRef.current = null
+        setIsSpeaking(false)
+        onEnd?.()
+        audioRef.current = null
+      }
+
+      audio.onerror = () => {
+        URL.revokeObjectURL(audioUrl)
+        urlRef.current = null
+        setIsSpeaking(false)
+        onError?.(new Error('Audio playback error'))
+        audioRef.current = null
+      }
+
+      audio.play().catch((err) => {
+        console.warn('Audio playback failed, fallback to Web Speech:', err)
+        URL.revokeObjectURL(audioUrl)
+        urlRef.current = null
+        setIsServerAvailable(false)
+        fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
+      })
+    } catch {
+      setIsServerAvailable(false)
+      fallbackToWebSpeech(text, speakingRate, onStart, onEnd)
+    }
+  }, [isServerAvailable, stop])
 
   return { speak, stop, isSpeaking }
 }

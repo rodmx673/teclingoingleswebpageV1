@@ -599,6 +599,34 @@ ${historyText}
   }
 });
 
+// Free Google Translate TTS endpoint (no API key needed)
+app.post("/api/tts", async (req, res) => {
+  try {
+    const { text, speakingRate } = req.body;
+    if (!text || typeof text !== "string") {
+      return res.status(400).json({ error: "Texto requerido." });
+    }
+
+    const q = encodeURIComponent(text.slice(0, 200));
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${q}&tl=en&total=1&idx=0&textlen=${text.length}&client=tw-ob&prev=input&ttsspeed=1`;
+
+    const response = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+    });
+
+    if (!response.ok) {
+      return res.status(502).json({ error: "TTS upstream failed" });
+    }
+
+    const audioBuffer = Buffer.from(await response.arrayBuffer());
+    res.set("Content-Type", "audio/mpeg");
+    res.send(audioBuffer);
+  } catch (error: any) {
+    console.error("[TTS] Error:", error);
+    res.status(500).json({ error: error.message || "TTS failed" });
+  }
+});
+
 // Google Cloud Text-to-Speech endpoint
 app.post("/api/tts/synthesize", async (req, res) => {
   try {
